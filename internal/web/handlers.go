@@ -10925,3 +10925,18 @@ func (h *Handler) SimulateAlert(w http.ResponseWriter, r *http.Request) {
 		"provider": req.Provider,
 	})
 }
+
+// LocaltoolsROI serves GET /api/localtools/roi — last 720 ROI events (~24h at 2m poll).
+func (h *Handler) LocaltoolsROI(w http.ResponseWriter, r *http.Request) {
+	events, err := h.store.QueryROIEvents(720)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if events == nil {
+		events = []store.ROIEvent{}
+	}
+	respondJSON(w, http.StatusOK, map[string]interface{}{
+		"events": events,
+	})
+}

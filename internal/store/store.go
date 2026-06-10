@@ -996,6 +996,19 @@ func (s *Store) migrateSchema() error {
 		}
 	}
 
+	if _, err := s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS localtools_roi_events (
+			id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+			captured_at          TEXT    NOT NULL DEFAULT (datetime('now')),
+			saved_tokens_rtk     INTEGER NOT NULL DEFAULT 0,
+			saved_tokens_headroom INTEGER NOT NULL DEFAULT 0,
+			compression_ratio    REAL    NOT NULL DEFAULT 0.0,
+			savings_usd_headroom REAL    NOT NULL DEFAULT 0.0
+		)
+	`); err != nil {
+		return fmt.Errorf("failed to create localtools_roi_events: %w", err)
+	}
+
 	return nil
 }
 
@@ -2324,4 +2337,49 @@ func (s *Store) SaveLocaltoolsBaseline(b LocaltoolsBaseline) error {
 		return fmt.Errorf("store.SaveLocaltoolsBaseline headroom: %w", err)
 	}
 	return nil
+}
+
+// ROIEvent is one per-window localtools ROI sample.
+type ROIEvent struct {
+	ID                  int64     `json:"id"`
+	CapturedAt          time.Time `json:"captured_at"`
+	SavedTokensRTK      int       `json:"saved_tokens_rtk"`
+	SavedTokensHeadroom int       `json:"saved_tokens_headroom"`
+	CompressionRatio    float64   `json:"compression_ratio"`
+	SavingsUSDHeadroom  float64   `json:"savings_usd_headroom"`
+}
+
+// InsertROIEvent records one localtools ROI delta window.
+func (s *Store) InsertROIEvent(savedRTK, savedHD int, compressionRatio, savingsUSD float64) error {
+	_, err := s.db.Exec(`
+		INSERT INTO localtools_roi_events
+			(saved_tokens_rtk, saved_tokens_headroom, compression_ratio, savings_usd_headroom)
+		VALUES (?, ?, ?, ?)`,
+		savedRTK, savedHD, compressionRatio, savingsUSD,
+	)
+	return err
+}
+
+// QueryROIEvents returns the most recent n ROI events, newest first.
+func (s *Store) QueryROIEvents(n int) ([]ROIEvent, error) {
+	rows, err := s.db.Query(`
+		SELECT id, captured_at, saved_tokens_rtk, saved_tokens_headroom,
+		       compression_ratio, savings_usd_headroom
+		FROM localtools_roi_events
+		ORDER BY id DESC LIMIT ?`, n)
+	if err != nil {
+		return nil, fmt.Errorf("store.QueryROIEvents: %w", err)
+	}
+	defer rows.Close()
+	var events []ROIEvent
+	for rows.Next() {
+		var e ROIEvent
+		var capturedAt string
+		if err := rows.Scan(&e.ID, &capturedAt, &e.SavedTokensRTK, &e.SavedTokensHeadroom, &e.CompressionRatio, &e.SavingsUSDHeadroom); err != nil {
+			continue
+		}
+		e.CapturedAt, _ = time.Parse("2006-01-02 15:04:05", capturedAt)
+		events = append(events, e)
+	}
+	return events, rows.Err()
 }

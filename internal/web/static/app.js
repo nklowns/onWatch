@@ -10286,4 +10286,64 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  // ── Local Tools ROI Widget ──────────────────────────────────────────────────
+  async function fetchAndRenderROI() {
+    try {
+      const res = await authFetch(`${API_BASE}/api/localtools/roi`);
+      if (!res.ok) return;
+      const { events } = await res.json();
+      if (!Array.isArray(events) || events.length === 0) return;
+
+      // Aggregate totals from all events
+      let totalRTK = 0, totalHD = 0, totalUSD = 0, lastCompression = 0;
+      for (const e of events) {
+        totalRTK += e.saved_tokens_rtk || 0;
+        totalHD  += e.saved_tokens_headroom || 0;
+        totalUSD += e.savings_usd_headroom || 0;
+        lastCompression = e.compression_ratio || lastCompression;
+      }
+      const totalTokens = totalRTK + totalHD;
+      if (totalTokens === 0 && totalUSD === 0) return;
+
+      const fmtNum = n => n >= 1000 ? `${(n/1000).toFixed(1)}k` : String(n);
+
+      const html = `
+<section id="localtools-roi-card" style="
+  margin:1.5rem 0;border:1px solid var(--border-color,#333);
+  border-radius:8px;padding:1rem 1.25rem;background:var(--card-bg,#1a1a1a)">
+  <h3 style="margin:0 0 .75rem;font-size:.95rem;opacity:.7;letter-spacing:.05em">
+    LOCAL TOOLS ROI
+    <span style="font-size:.75rem;opacity:.5;font-weight:400;margin-left:.5rem">
+      RTK + Headroom · ${events.length} windows
+    </span>
+  </h3>
+  <div style="display:flex;gap:2rem;flex-wrap:wrap">
+    <div><div style="font-size:1.6rem;font-weight:600">${fmtNum(totalTokens)}</div>
+         <div style="font-size:.75rem;opacity:.55">tokens saved</div></div>
+    <div><div style="font-size:1.6rem;font-weight:600">${fmtNum(totalRTK)}</div>
+         <div style="font-size:.75rem;opacity:.55">RTK filtered</div></div>
+    <div><div style="font-size:1.6rem;font-weight:600">${fmtNum(totalHD)}</div>
+         <div style="font-size:.75rem;opacity:.55">Headroom compressed</div></div>
+    <div><div style="font-size:1.6rem;font-weight:600">${(lastCompression*100).toFixed(1)}%</div>
+         <div style="font-size:.75rem;opacity:.55">compression ratio</div></div>
+    <div><div style="font-size:1.6rem;font-weight:600">$${totalUSD.toFixed(2)}</div>
+         <div style="font-size:.75rem;opacity:.55">USD saved</div></div>
+  </div>
+</section>`;
+
+      // Inject before the cycles/history section (or at end of main content)
+      const target = document.getElementById('cycles-section')
+        || document.getElementById('history-section')
+        || document.querySelector('main')
+        || document.body;
+      if (!document.getElementById('localtools-roi-card')) {
+        target.insertAdjacentHTML('beforebegin', html);
+      }
+    } catch (_) { /* optional feature — never break main dashboard */ }
+  }
+
+  fetchAndRenderROI();
+  // Refresh every 2 minutes alongside main poll
+  setInterval(fetchAndRenderROI, 2 * 60 * 1000);
+
 });

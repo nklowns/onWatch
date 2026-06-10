@@ -1354,6 +1354,14 @@ func run() error {
 				"compression_pct", roi.CompressionRatio*100,
 				"usd_saved", roi.SavingsUSDHeadroom,
 			)
+			if err := db.InsertROIEvent(
+				roi.SavedTokensRTK,
+				roi.SavedTokensHeadroom,
+				roi.CompressionRatio,
+				roi.SavingsUSDHeadroom,
+			); err != nil {
+				logger.Warn("localtools: InsertROIEvent failed", "err", err)
+			}
 		}, logger), nil
 	})
 
