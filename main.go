@@ -25,6 +25,7 @@ import (
 	"github.com/onllm-dev/onwatch/v2/internal/agent"
 	"github.com/onllm-dev/onwatch/v2/internal/api"
 	"github.com/onllm-dev/onwatch/v2/internal/config"
+	"github.com/onllm-dev/onwatch/v2/internal/localtools"
 	"github.com/onllm-dev/onwatch/v2/internal/menubar"
 	"github.com/onllm-dev/onwatch/v2/internal/notify"
 	"github.com/onllm-dev/onwatch/v2/internal/store"
@@ -1321,7 +1322,42 @@ func run() error {
 	}
 
 	if apiIntegrationsAg != nil {
-		agentMgr.RegisterFactory("api_integrations", func() (agent.AgentRunner, error) { return apiIntegrationsAg, nil })
+		// localtools ROI agent — optional, auto-detected, no credentials required
+	agentMgr.RegisterFactory("localtools", func() (agent.AgentRunner, error) {
+		deps := localtools.Deps{
+			GetSetting: func(key string) (string, error) {
+				return db.GetSetting(key)
+			},
+			LoadBaseline: func() (localtools.Baseline, error) {
+				sb, err := db.GetLocaltoolsBaseline()
+				if err != nil {
+					return localtools.Baseline{}, err
+				}
+				return localtools.Baseline{
+					RTKTotalSaved: sb.RTKSaved,
+					HDTokensSaved: sb.HDTokens,
+					HDSavingsUSD:  sb.HDSavingsUSD,
+				}, nil
+			},
+			SaveBaseline: func(b localtools.Baseline) error {
+				return db.SaveLocaltoolsBaseline(store.LocaltoolsBaseline{
+					RTKSaved:     b.RTKTotalSaved,
+					HDTokens:     b.HDTokensSaved,
+					HDSavingsUSD: b.HDSavingsUSD,
+				})
+			},
+		}
+		return localtools.NewAgent(deps, cfg.PollInterval, func(roi localtools.WindowROI) {
+			logger.Info("localtools ROI",
+				"rtk_saved", roi.SavedTokensRTK,
+				"hd_saved", roi.SavedTokensHeadroom,
+				"compression_pct", roi.CompressionRatio*100,
+				"usd_saved", roi.SavingsUSDHeadroom,
+			)
+		}, logger), nil
+	})
+
+	agentMgr.RegisterFactory("api_integrations", func() (agent.AgentRunner, error) { return apiIntegrationsAg, nil })
 	}
 	handler.SetAgentManager(agentMgr)
 	if minimaxMgr != nil {
@@ -1359,6 +1395,10 @@ func run() error {
 			startedAny = true
 		}
 	}
+
+	// localtools agent always attempts to start; silently no-ops if RTK/Headroom absent
+	_ = agentMgr.Start("localtools")
+
 	if !startedAny {
 		logger.Info("No agents configured")
 	}

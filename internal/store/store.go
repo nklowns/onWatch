@@ -976,6 +976,26 @@ func (s *Store) migrateSchema() error {
 		}
 	}
 
+	// localtools ROI baseline table (feat/localtools-roi-integration)
+	if _, err := s.db.Exec(`
+		CREATE TABLE IF NOT EXISTS localtools_baseline (
+			tool          TEXT PRIMARY KEY,
+			updated_at    TEXT NOT NULL DEFAULT (datetime('now')),
+			rtk_saved     INTEGER NOT NULL DEFAULT 0,
+			hd_tokens     INTEGER NOT NULL DEFAULT 0,
+			hd_savings_usd REAL   NOT NULL DEFAULT 0.0
+		)
+	`); err != nil {
+		return fmt.Errorf("failed to create localtools_baseline: %w", err)
+	}
+	for _, tool := range []string{"rtk", "headroom"} {
+		if _, err := s.db.Exec(
+			`INSERT OR IGNORE INTO localtools_baseline (tool) VALUES (?)`, tool,
+		); err != nil {
+			return fmt.Errorf("failed to seed localtools_baseline row %s: %w", tool, err)
+		}
+	}
+
 	return nil
 }
 
@@ -2246,4 +2266,62 @@ func (s *Store) HasActiveAlertOfType(provider, alertType string) (bool, error) {
 		return false, fmt.Errorf("store.HasActiveAlertOfType: %w", err)
 	}
 	return count > 0, nil
+}
+
+// --- localtools ROI baseline (feat/localtools-roi-integration) ---
+
+// LocaltoolsBaseline holds cumulative baseline values per tool for delta computation.
+type LocaltoolsBaseline struct {
+	RTKSaved     int
+	HDTokens     int
+	HDSavingsUSD float64
+}
+
+// GetLocaltoolsBaseline loads the persisted baseline for RTK and Headroom.
+// Returns zero-value struct if the table doesn't exist or rows are missing.
+func (s *Store) GetLocaltoolsBaseline() (LocaltoolsBaseline, error) {
+	var b LocaltoolsBaseline
+	rows, err := s.db.Query(`SELECT tool, rtk_saved, hd_tokens, hd_savings_usd FROM localtools_baseline`)
+	if err != nil {
+		if strings.Contains(err.Error(), "no such table") {
+			return b, nil
+		}
+		return b, fmt.Errorf("store.GetLocaltoolsBaseline: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var tool string
+		var rtkSaved, hdTokens int
+		var hdUSD float64
+		if err := rows.Scan(&tool, &rtkSaved, &hdTokens, &hdUSD); err != nil {
+			continue
+		}
+		switch tool {
+		case "rtk":
+			b.RTKSaved = rtkSaved
+		case "headroom":
+			b.HDTokens = hdTokens
+			b.HDSavingsUSD = hdUSD
+		}
+	}
+	return b, rows.Err()
+}
+
+// SaveLocaltoolsBaseline persists the current baseline values.
+func (s *Store) SaveLocaltoolsBaseline(b LocaltoolsBaseline) error {
+	_, err := s.db.Exec(
+		`UPDATE localtools_baseline SET rtk_saved=?, updated_at=datetime('now') WHERE tool='rtk'`,
+		b.RTKSaved,
+	)
+	if err != nil {
+		return fmt.Errorf("store.SaveLocaltoolsBaseline rtk: %w", err)
+	}
+	_, err = s.db.Exec(
+		`UPDATE localtools_baseline SET hd_tokens=?, hd_savings_usd=?, updated_at=datetime('now') WHERE tool='headroom'`,
+		b.HDTokens, b.HDSavingsUSD,
+	)
+	if err != nil {
+		return fmt.Errorf("store.SaveLocaltoolsBaseline headroom: %w", err)
+	}
+	return nil
 }
